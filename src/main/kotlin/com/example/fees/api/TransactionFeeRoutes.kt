@@ -4,6 +4,7 @@ import com.example.fees.domain.FeeValidationException
 import com.example.fees.domain.Money
 import com.example.fees.domain.RawTransaction
 import com.example.fees.domain.RequestFingerprint
+import com.example.fees.domain.TransactionId
 import com.example.fees.domain.TransactionNormalizer
 import com.fasterxml.jackson.module.kotlin.readValue
 import org.http4k.core.HttpHandler
@@ -26,8 +27,12 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
     )
 
     private fun submit(request: Request): Response {
+        val raw = request.bodyString()
+        if (raw.length > MAX_BODY_CHARS) {
+            return problem(Status.BAD_REQUEST, "INVALID_REQUEST", "The request body is too large")
+        }
         val body = try {
-            FeeJson.mapper.readValue<FeeRequestDto>(request.bodyString())
+            FeeJson.mapper.readValue<FeeRequestDto>(raw)
         } catch (_: Exception) {
             return problem(Status.BAD_REQUEST, "INVALID_REQUEST", "The request body is not a valid fee request")
         }
@@ -38,7 +43,8 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
         val transaction = try {
             TransactionNormalizer.normalize(body.toRaw())
         } catch (e: FeeValidationException) {
-            return problem(Status.UNPROCESSABLE_ENTITY, e.code, e.message ?: "Invalid fee request", body.transactionId)
+            val status = if (e.code == "INVALID_REQUEST") Status.BAD_REQUEST else Status.UNPROCESSABLE_ENTITY
+            return problem(status, e.code, e.message ?: "Invalid fee request", body.transactionId)
         }
         val result = try {
             fees.submit(transaction, RequestFingerprint.of(transaction))
@@ -57,7 +63,10 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
     }
 
     private fun status(request: Request): Response {
-        val id = request.path("transactionId") ?: return problem(Status.NOT_FOUND, "FEE_NOT_FOUND", "No fee workflow for this transaction")
+        val id = request.path("transactionId")
+        if (id == null || !TransactionId.isValid(id)) {
+            return problem(Status.NOT_FOUND, "FEE_NOT_FOUND", "No fee workflow for this transaction")
+        }
         val view = try {
             fees.status(id)
         } catch (e: WorkflowUnavailableException) {
@@ -93,7 +102,7 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
         description = view.fee?.description,
         policy = view.fee?.let { PolicyBody(it.policyId, it.policyVersion) },
         charge = view.charge?.let { ChargeBody(it.chargeId, it.status.name, it.processedAt.toString()) },
-        recordedAt = if (view.status.name == "RECORDED" || view.status.name == "NO_CHARGE") view.updatedAt.toString() else null,
+        recordedAt = view.recordedAt?.toString(),
         failureCode = view.failureCode,
         updatedAt = view.updatedAt.toString(),
     )
@@ -171,3 +180,6 @@ data class ProblemBody(
     val code: String,
     val transactionId: String?,
 )
+
+/** Generous for the fee request (about 300 bytes); anything larger is refused before parsing. */
+private const val MAX_BODY_CHARS = 8 * 1024

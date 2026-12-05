@@ -15,6 +15,8 @@ class FakeFeeProvider(
     private var remainingTransientFailures = transientFailures
     private var loseNextResponse = commitThenLoseResponse
 
+    // The app shares one provider across all transaction-keyed objects, so every access is serialized.
+    @Synchronized
     override fun charge(command: ChargeCommand): ProviderResult {
         outcomes[command.idempotencyKey]?.let { return it }
 
@@ -40,5 +42,6 @@ class FakeFeeProvider(
     }
 
     /** Number of real charges the provider made for [idempotencyKey]. Used by tests. */
+    @Synchronized
     fun logicalChargeCount(idempotencyKey: String): Int = logicalCharges[idempotencyKey] ?: 0
 }

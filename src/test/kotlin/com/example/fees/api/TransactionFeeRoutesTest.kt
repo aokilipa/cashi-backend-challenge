@@ -220,4 +220,53 @@ class TransactionFeeRoutesTest {
             return statusResult
         }
     }
+
+    @Test
+    fun `a blank transaction ID returns 400 INVALID_REQUEST instead of a server error`() {
+        val response = handler(post(sampleBody.replace("txn_001", "")))
+
+        assertEquals(Status.BAD_REQUEST, response.status)
+        assertTrue(response.bodyString().contains("\"code\":\"INVALID_REQUEST\""), response.bodyString())
+    }
+
+    @Test
+    fun `a transaction ID that would corrupt the workflow path returns 400`() {
+        val response = handler(post(sampleBody.replace("txn_001", "a/b")))
+
+        assertEquals(Status.BAD_REQUEST, response.status)
+        assertTrue(response.bodyString().contains("\"code\":\"INVALID_REQUEST\""), response.bodyString())
+    }
+
+    @Test
+    fun `an oversized body is rejected before it is parsed`() {
+        val response = handler(post(sampleBody + " ".repeat(20_000)))
+
+        assertEquals(Status.BAD_REQUEST, response.status)
+        assertTrue(response.bodyString().contains("\"code\":\"INVALID_REQUEST\""), response.bodyString())
+    }
+
+    @Test
+    fun `GET with a transaction ID outside the allowed characters is not found`() {
+        val response = handler(Request(Method.GET, "/transaction/bad\$id/fee"))
+
+        assertEquals(Status.NOT_FOUND, response.status)
+    }
+
+    @Test
+    fun `GET reports recorded_at from the persisted record, not the last update`() {
+        fees.statusResult = FeeView(
+            transaction = transaction,
+            fingerprint = "fp",
+            status = WorkflowStatus.RECORDED,
+            fee = calculation,
+            charge = null,
+            failureCode = null,
+            updatedAt = Instant.parse("2026-12-04T10:00:05Z"),
+            recordedAt = Instant.parse("2026-12-04T10:00:00Z"),
+        )
+
+        val body = handler(Request(Method.GET, "/transaction/txn_001/fee")).bodyString()
+
+        assertTrue(body.contains("\"recorded_at\":\"2026-12-04T10:00:00Z\""), body)
+    }
 }

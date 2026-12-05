@@ -80,4 +80,46 @@ class TransactionNormalizerTest {
         }
         assertEquals("VALIDATION_FAILED", error.code)
     }
+
+    @Test
+    fun `a blank transaction ID is an invalid request, not a crash`() {
+        val error = assertFailsWith<FeeValidationException> {
+            TransactionNormalizer.normalize(sample.copy(transactionId = " "))
+        }
+        assertEquals("INVALID_REQUEST", error.code)
+    }
+
+    @Test
+    fun `a transaction ID with path characters is an invalid request`() {
+        for (id in listOf("a/b", "a?b", "a b", "a%2Fb")) {
+            val error = assertFailsWith<FeeValidationException> {
+                TransactionNormalizer.normalize(sample.copy(transactionId = id))
+            }
+            assertEquals("INVALID_REQUEST", error.code, id)
+        }
+    }
+
+    @Test
+    fun `a transaction ID longer than 128 characters is an invalid request`() {
+        val error = assertFailsWith<FeeValidationException> {
+            TransactionNormalizer.normalize(sample.copy(transactionId = "x".repeat(129)))
+        }
+        assertEquals("INVALID_REQUEST", error.code)
+    }
+
+    @Test
+    fun `an over-long created_at is a validation failure`() {
+        val error = assertFailsWith<FeeValidationException> {
+            TransactionNormalizer.normalize(sample.copy(createdAt = "2023-08-30 " + "1".repeat(100)))
+        }
+        assertEquals("VALIDATION_FAILED", error.code)
+    }
+
+    @Test
+    fun `an amount with an extreme exponent is rejected without expanding it`() {
+        val error = assertFailsWith<FeeValidationException> {
+            TransactionNormalizer.normalize(sample.copy(amount = BigDecimal("1E+1000000000")))
+        }
+        assertEquals("VALIDATION_FAILED", error.code)
+    }
 }

@@ -33,7 +33,8 @@ class FeeChargeObject(private val provider: FeeProvider) {
     suspend fun charge(request: ChargeRequest): ChargeOutcome {
         val state = state()
         val known = state.get(recordKey)
-        if (known != null && known.fingerprint != request.fingerprint) return ChargeOutcome.Conflict
+        // A stored outcome answers only the exact same request; a different calculation is a conflict.
+        if (known != null && (known.fingerprint != request.fingerprint || known.fee != request.fee)) return ChargeOutcome.Conflict
         known?.outcome?.let { return it }
         state.set(recordKey, ChargeRecord(request.fingerprint, request.transaction, request.fee, outcome = null))
 

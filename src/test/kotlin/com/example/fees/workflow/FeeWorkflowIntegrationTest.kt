@@ -10,6 +10,13 @@ import dev.restate.sdk.testing.RestateTest
 import dev.restate.sdk.testing.RestateURL
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import com.example.fees.domain.FeeCalculation
+import java.math.BigDecimal
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.http4k.client.JavaHttpClient
+import org.http4k.core.Method
+import org.http4k.core.Request
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.assertEquals
@@ -98,5 +105,21 @@ class FeeWorkflowIntegrationTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a stored charge is not reused when the same request carries a different calculation`(@RestateURL ingress: String) {
+        val (tx, fp) = mobileTopUp("txn_020")
+        submissionAgainst(ingress).submit(tx, fp)
+        val changed = FeeCalculation(999, "USD", "mobile-top-up-fiat-v1", 1, BigDecimal("0.0015"), "Standard fee rate of 0.15%")
+
+        val response = JavaHttpClient()(
+            Request(Method.POST, "$ingress/FeeChargeObject/txn_020/charge")
+                .header("Content-Type", "application/json")
+                .body(Json.encodeToString(ChargeRequest(fp, tx, changed))),
+        )
+
+        assertEquals(ChargeOutcome.Conflict, Json.decodeFromString<ChargeOutcome>(response.bodyString()))
+        assertEquals(1, provider.logicalChargeCount("fee:txn_020:mobile-top-up-fiat-v1"))
     }
 }

@@ -14,6 +14,7 @@ import dev.restate.sdk.kotlin.stateKey
 import dev.restate.sdk.kotlin.virtualObject
 import org.slf4j.LoggerFactory
 import dev.restate.sdk.kotlin.workflowKey
+import java.time.Instant
 
 /**
  * Orchestrates one fee per transaction ID: calculate, charge a non-zero fee, record the result.
@@ -68,13 +69,16 @@ class FeeWorkflow {
         snapshot: FeeWorkflowState,
         charge: ChargeReceipt?,
         status: WorkflowStatus,
-    ): FeeWorkflowState = try {
-        virtualObject<FeeLedgerObject>(transactionId).record(
-            FeeRecord(request.transaction, request.fingerprint, fee, charge, status, restateNow()),
-        )
-        finish(snapshot, status, charge, null)
-    } catch (e: TerminalException) {
-        finish(snapshot, WorkflowStatus.FAILED, charge, "TRANSACTION_CONFLICT")
+    ): FeeWorkflowState {
+        val recordedAt = restateNow()
+        return try {
+            virtualObject<FeeLedgerObject>(transactionId).record(
+                FeeRecord(request.transaction, request.fingerprint, fee, charge, status, recordedAt),
+            )
+            finish(snapshot, status, charge, null, recordedAt)
+        } catch (e: TerminalException) {
+            finish(snapshot, WorkflowStatus.FAILED, charge, "TRANSACTION_CONFLICT")
+        }
     }
 
     private suspend fun finish(
@@ -82,8 +86,9 @@ class FeeWorkflow {
         status: WorkflowStatus,
         charge: ChargeReceipt?,
         failureCode: String?,
+        recordedAt: Instant? = null,
     ): FeeWorkflowState {
-        val final = snapshot.copy(status = status, charge = charge, failureCode = failureCode, updatedAt = restateNow())
+        val final = snapshot.copy(status = status, charge = charge, failureCode = failureCode, updatedAt = restateNow(), recordedAt = recordedAt)
         state().set(snapshotKey, final)
         // Logged once per terminal state. Note: Restate may re-run this step during replay after a restart.
         log.info(

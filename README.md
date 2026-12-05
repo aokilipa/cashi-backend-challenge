@@ -6,7 +6,8 @@
 
 - `amount` and `fee` are major-unit decimals. `amount: 1000` means USD 1000.00, so the fee is USD 1.50 and is returned as `1.5`.
 - Fee rate: 0.15% (`rate: 0.0015`), rounded half-up to the cent. Amounts up to USD 3.33 give a zero fee, which is recorded as `NO_CHARGE` without calling the provider.
-- `transaction_id` is the idempotency key. An identical repeat returns the stored result. A different payload for the same ID returns `409 TRANSACTION_CONFLICT`.
+- `transaction_id` is the idempotency key. An identical repeat returns the stored result. A different payload for the same ID returns `409 TRANSACTION_CONFLICT`. IDs are 1–128 letters, digits, `_ . : -`, because they become Restate keys and URL path segments; anything else returns `400 INVALID_REQUEST`.
+- Request limits: bodies over 8 KB and `created_at` values over 64 characters are refused; amounts with extreme exponents are rejected before any arithmetic.
 - `created_at` accepts the challenge format (`2023-08-30 15:42:17.610059`) and ISO-8601. Input without a time zone is read as UTC.
 - The fee provider is an in-memory fake. No real payment data is handled.
 
@@ -102,8 +103,8 @@ curl -s http://localhost:8081/transaction/txn_001/fee
 ./gradlew test
 ```
 
-- **Unit tests** (no Docker): money conversion and rounding, fee policy, normalization and fingerprints, the fake provider's idempotency, the HTTP routes (called directly as `HttpHandler`, with the exact JSON checked as raw text), and the Restate ingress adapter against a fake ingress.
-- **Restate integration tests** (`FeeWorkflow*IntegrationTest` and `FeeWorkflowRecordingRetryIntegrationTest`): these start a real Restate 1.8.1 server through `sdk-testing` and drive the production ingress adapter. They need a running Docker daemon.
+- **Unit tests** (no Docker): money conversion and rounding, fee policy, normalization, ID rules and limits, fingerprints, the fake provider's idempotency and concurrent use, the HTTP routes (called directly as `HttpHandler`, with the exact JSON checked as raw text), and the Restate ingress adapter against a fake ingress.
+- **Restate integration tests** (`FeeWorkflow*IntegrationTest`): these start a real Restate 1.8.1 server through `sdk-testing` and drive the production ingress adapter. They need a running Docker daemon.
 
 On Colima, point the Docker client and Testcontainers at its socket before running them:
 
@@ -117,7 +118,7 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 | Condition | HTTP | Code |
 |---|---:|---|
-| Malformed request | 400 | `INVALID_REQUEST` |
+| Malformed request, invalid transaction ID, or body over 8 KB | 400 | `INVALID_REQUEST` |
 | `Idempotency-Key` differs from `transaction_id` | 400 | `IDEMPOTENCY_KEY_MISMATCH` |
 | Unknown transaction on GET | 404 | `FEE_NOT_FOUND` |
 | Same ID, different payload | 409 | `TRANSACTION_CONFLICT` |
@@ -128,7 +129,8 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 ## Known gaps and limits
 
-- **Verified:** 56 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
+- **Verified:** 69 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, a stored charge reused for a different calculation, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
+- **Restart and provider state:** the fake provider keeps its outcomes in the app process. If the process dies after the provider commits but before Restate records the outcome, a retry after restart would charge again. A real provider keeps its own idempotency store, so this only affects the fake.
 - **Verified manually:** `docker compose up --build`, the sample request, a duplicate with one charge, `docker compose restart app`, and GET of the stored result.
 - **Not yet covered:** a ledger write conflict through Restate, and an automated full app restart (the restart check above is manual).
 - **Logs:** structured lines for the charge and the final status. Restate can re-run the final log line during replay after a restart, so replay-aware filtering is not implemented. Metrics are not implemented; the spec defers them until the core is complete.

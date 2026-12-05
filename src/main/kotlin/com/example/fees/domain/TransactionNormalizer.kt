@@ -9,7 +9,13 @@ import java.time.ZoneOffset
 object TransactionNormalizer {
 
     fun normalize(raw: RawTransaction): Transaction {
-        require(raw.transactionId.isNotBlank()) { "transaction_id is required" }
+        if (!TransactionId.isValid(raw.transactionId)) {
+            throw FeeValidationException("INVALID_REQUEST", "transaction_id must be 1-128 letters, digits, _ . : or -")
+        }
+        // Reject extreme exponents before Money expands them into a huge integer.
+        if (raw.amount.precision() > 30 || raw.amount.scale() > 18 || raw.amount.scale() < -18) {
+            throw FeeValidationException("VALIDATION_FAILED", "Amount is out of range")
+        }
         val assetType = parseAssetType(raw.assetType)
         val type = TransactionType.entries.firstOrNull { it.wireValue == raw.type }
             ?: throw FeeValidationException("UNSUPPORTED_FEE_POLICY", "No fee policy supports ${raw.type}")
@@ -36,7 +42,9 @@ object TransactionNormalizer {
     }
 
     /** Accepts the challenge's zoneless "yyyy-MM-dd HH:mm:ss[.ffffff]", ISO-8601 with 'T', and ISO-8601 with an offset. Zoneless input is UTC. */
-    internal fun parseCreatedAt(raw: String): Instant = try {
+    internal fun parseCreatedAt(raw: String): Instant = if (raw.length > 64) {
+        throw FeeValidationException("VALIDATION_FAILED", "created_at is too long")
+    } else try {
         Instant.parse(raw)
     } catch (e: Exception) {
         try {

@@ -170,4 +170,15 @@ class RestateFeeSubmissionTest {
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
     }
+
+    @Test
+    fun `a settled workflow reports the persisted recording time`() {
+        val recorded = Instant.parse("2026-12-04T10:00:00Z")
+        val ingress = FakeIngress(initial = mapOf("txn_001" to snapshot(WorkflowStatus.RECORDED).copy(recordedAt = recorded)))
+        val submission = RestateFeeSubmission(ingress.handler, waitBudget = 1000.milliseconds)
+
+        val view = assertIs<SubmitResult.Settled>(submission.submit(transaction, fingerprint)).view
+
+        assertEquals(recorded, view.recordedAt)
+    }
 }

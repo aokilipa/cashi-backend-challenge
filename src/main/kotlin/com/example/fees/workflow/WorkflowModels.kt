@@ -25,6 +25,7 @@ data class FeeWorkflowState(
     val charge: ChargeReceipt? = null,
     val failureCode: String? = null,
     @Serializable(with = InstantSerializer::class) val updatedAt: Instant,
+    @Serializable(with = InstantSerializer::class) val recordedAt: Instant? = null,
 )
 
 /** The immutable, write-once ledger entry. Identity is fingerprint, fee and charge; timestamps do not count. */

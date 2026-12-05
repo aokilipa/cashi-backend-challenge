@@ -32,4 +32,6 @@ data class FeeView(
     val charge: ChargeReceipt?,
     val failureCode: String?,
     val updatedAt: Instant,
+    /** When the fee was written to the ledger; null until recorded. */
+    val recordedAt: Instant? = null,
 )

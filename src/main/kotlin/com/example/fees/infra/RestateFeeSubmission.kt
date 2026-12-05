@@ -38,7 +38,7 @@ class RestateFeeSubmission(
         val id = transaction.transactionId
 
         ledgerRecord(id)?.let { record ->
-            return if (record.requestFingerprint == fingerprint) SubmitResult.Settled(viewOf(record.transaction, record.requestFingerprint, record.status, record.fee, record.charge, null, record.recordedAt))
+            return if (record.requestFingerprint == fingerprint) SubmitResult.Settled(viewOf(record.transaction, record.requestFingerprint, record.status, record.fee, record.charge, null, record.recordedAt, record.recordedAt))
             else SubmitResult.Conflict(id)
         }
 
@@ -66,19 +66,19 @@ class RestateFeeSubmission(
                 }
             }
             if (System.nanoTime() >= deadline) {
-                return SubmitResult.Pending(current?.let { viewOf(it) } ?: viewOf(transaction, fingerprint, WorkflowStatus.RECEIVED, null, null, null, Instant.now()))
+                return SubmitResult.Pending(current?.let { viewOf(it) } ?: viewOf(transaction, fingerprint, WorkflowStatus.RECEIVED, null, null, null, Instant.now(), null))
             }
             Thread.sleep(pollInterval.inWholeMilliseconds)
         }
     }
 
     override fun status(transactionId: String): FeeView? = snapshot(transactionId)?.let { viewOf(it) }
-        ?: ledgerRecord(transactionId)?.let { viewOf(it.transaction, it.requestFingerprint, it.status, it.fee, it.charge, null, it.recordedAt) }
+        ?: ledgerRecord(transactionId)?.let { viewOf(it.transaction, it.requestFingerprint, it.status, it.fee, it.charge, null, it.recordedAt, it.recordedAt) }
         ?: chargeRecord(transactionId)?.takeIf { it.outcome is ChargeOutcome.Declined }?.let { declinedView(it) }
 
     private fun declinedView(record: ChargeRecord): FeeView {
         val receipt = (record.outcome as ChargeOutcome.Declined).receipt
-        return viewOf(record.transaction, record.fingerprint, WorkflowStatus.FAILED, record.fee, receipt, "FEE_CHARGE_DECLINED", receipt.processedAt)
+        return viewOf(record.transaction, record.fingerprint, WorkflowStatus.FAILED, record.fee, receipt, "FEE_CHARGE_DECLINED", receipt.processedAt, null)
     }
 
     private fun snapshot(id: String): FeeWorkflowState? = readOrNull(post("/FeeWorkflow/$id/getStatus"))
@@ -100,7 +100,7 @@ class RestateFeeSubmission(
         throw WorkflowUnavailableException("Restate ingress is unreachable", e)
     }
 
-    private fun viewOf(state: FeeWorkflowState) = viewOf(state.transaction, state.fingerprint, state.status, state.fee, state.charge, state.failureCode, state.updatedAt)
+    private fun viewOf(state: FeeWorkflowState) = viewOf(state.transaction, state.fingerprint, state.status, state.fee, state.charge, state.failureCode, state.updatedAt, state.recordedAt)
 
     private fun viewOf(
         transaction: Transaction,
@@ -110,7 +110,8 @@ class RestateFeeSubmission(
         charge: ChargeReceipt?,
         failureCode: String?,
         updatedAt: Instant,
-    ) = FeeView(transaction, fingerprint, status, fee, charge, failureCode, updatedAt)
+        recordedAt: Instant?,
+    ) = FeeView(transaction, fingerprint, status, fee, charge, failureCode, updatedAt, recordedAt)
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

@@ -54,4 +54,18 @@ class FakeFeeProviderTest {
         assertEquals(first.code, second.code)
         assertEquals(0, provider.logicalChargeCount(key))
     }
+
+    @Test
+    fun `concurrent requests for one key charge once and share the receipt`() {
+        val provider = FakeFeeProvider()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val results = (1..400).map { pool.submit<ProviderResult> { provider.charge(command) } }.map { it.get() }
+
+            assertEquals(1, provider.logicalChargeCount(key))
+            assertEquals(1, results.map { (it as ProviderResult.Charged).chargeId }.toSet().size)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }
