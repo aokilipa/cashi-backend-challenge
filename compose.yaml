@@ -1,0 +1,56 @@
+# Local stack: the fee API, the Restate server, and a one-off step that registers the service with Restate.
+# Versions are pinned: Restate server 1.8.1, Restate SDK 2.11.0 (see build.gradle.kts).
+services:
+  restate:
+    image: docker.restate.dev/restatedev/restate:1.8.1
+    # Restate names its data directory after the hostname, so pin it: a recreated container keeps the same data.
+    hostname: restate
+    volumes:
+      - restate-data:/restate-data   # journal, state and ledger; survives `docker compose down`
+    ports:
+      - "8080:8080"   # ingress
+      - "9070:9070"   # admin API and UI
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9070/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    ports:
+      - "8081:8081"   # public API
+    environment:
+      RESTATE_INGRESS_URL: http://restate:8080
+      FEE_SDK_PORT: "9080"
+      FEE_API_PORT: "8081"
+    healthcheck:
+      # The JRE image has bash but no curl: check that the public port accepts connections.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      restate:
+        condition: service_healthy
+
+  register:
+    image: curlimages/curl:8.10.1
+    depends_on:
+      app:
+        condition: service_healthy
+      restate:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 30); do
+          curl -fsS -X POST http://restate:9070/deployments \
+            -H 'content-type: application/json' \
+            -d '{"uri":"http://app:9080"}' && exit 0
+          sleep 2
+        done
+        exit 1
+
+volumes:
+  restate-data:
