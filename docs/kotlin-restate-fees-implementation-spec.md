@@ -2,7 +2,7 @@
 
 Status: Proposed  
 Date: 2026-12-04
-Revision: 4 — applied review fixes plus http4k public REST adapter and direct handler testing (see `kotlin-restate-fees-spec-review.md`)
+Revision: 5 — rev 4 refreshed against the implementation on `feature/fee-workflow`: JDK 25, kotlin.test instead of Kotest, actual file layout and env configuration, verified Restate 1.8.1 integration. Requirements are unchanged; see §19 for implementation status.
 
 ## 1. Executive decision
 
@@ -464,39 +464,43 @@ For a production system that requires reporting, reconciliation, or regulatory r
 
 ## 10. Project layout
 
+Actual layout on `feature/fee-workflow`:
+
 ```text
 .
-├── build.gradle.kts
-├── settings.gradle.kts
-├── compose.yaml
-├── README.md
+├── build.gradle.kts, settings.gradle.kts
+├── compose.yaml, Dockerfile, .dockerignore, README.md
+├── docs/                              (spec, solution design, challenge brief)
 ├── src/main/kotlin/com/example/fees
-│   ├── Application.kt
+│   ├── Application.kt                 Restate endpoint (9080) and http4k Jetty (8081) wiring
 │   ├── api
-│   │   ├── TransactionFeeRoutes.kt
-│   │   ├── TransactionFeeHandler.kt
-│   │   ├── FeeRequestDto.kt
-│   │   ├── FeeResponseDto.kt
-│   │   └── ProblemResponse.kt
+│   │   ├── FeeSubmission.kt           port used by the routes; SubmitResult, FeeView
+│   │   ├── TransactionFeeRoutes.kt    POST and GET /transaction/fee, Problem Details
+│   │   ├── FeeJson.kt                 plain-decimal JSON and canonical UTC timestamps
+│   │   └── WorkflowUnavailableException.kt
 │   ├── domain
-│   │   ├── Money.kt
-│   │   ├── Transaction.kt
-│   │   ├── FeePolicy.kt
-│   │   ├── MobileTopUpFiatPolicy.kt
-│   │   └── FeeRecord.kt
+│   │   ├── Money.kt, Transaction.kt, WorkflowStatus.kt, FeeCalculation.kt
+│   │   ├── FeePolicy.kt, FeePolicyRegistry.kt, MobileTopUpFiatPolicy.kt
+│   │   ├── TransactionNormalizer.kt, RawTransaction.kt, RequestFingerprint.kt
+│   │   └── Serializers.kt, FeeValidationException.kt
 │   ├── workflow
-│   │   ├── FeeWorkflow.kt
+│   │   ├── FeeWorkflow.kt             orchestration and getStatus
 │   │   ├── FeeCalculatorService.kt
-│   │   ├── FeeChargeObject.kt
-│   │   └── FeeLedgerObject.kt
-│   └── adapters
-│       └── charge
-│           ├── FeeProvider.kt
-│           └── FakeFeeProvider.kt
+│   │   ├── FeeChargeObject.kt         charge handler (runBlock "charge-fee") and shared get
+│   │   ├── FeeLedgerObject.kt         write-once record and shared get
+│   │   ├── WorkflowModels.kt, RestateTime.kt
+│   ├── infra
+│   │   ├── RestateFeeSubmission.kt    ingress adapter: duplicate checks, submit, poll
+│   │   └── AppConfig.kt
+│   └── adapters/charge
+│       ├── FeeProvider.kt             port and result types
+│       └── FakeFeeProvider.kt         idempotent fake with failure injection
 └── src/test/kotlin/com/example/fees
-    ├── domain/MobileTopUpFiatPolicyTest.kt
-    ├── workflow/FeeWorkflowIntegrationTest.kt
-    └── api/TransactionFeeApiTest.kt
+    ├── domain/   Money, normalizer, policy and registry tests
+    ├── api/      TransactionFeeRoutesTest (direct HttpHandler calls, raw JSON)
+    ├── infra/    RestateFeeSubmissionTest (fake ingress)
+    ├── adapters/charge/FakeFeeProviderTest.kt
+    └── workflow/ FeeWorkflowIntegrationTest, FeeWorkflowRetryIntegrationTest, IngressFixtures
 ```
 
 One Gradle module is appropriate for the challenge. Package boundaries provide separation without creating deployment/build overhead.
@@ -505,13 +509,13 @@ One Gradle module is appropriate for the challenge. Package boundaries provide s
 
 | Item | Choice |
 |---|---|
-| JDK | 24 toolchain (already configured). The SDK needs 17+ and recommends 23+; run with `--enable-native-access=ALL-UNNAMED`. |
+| JDK | 25 toolchain (`jvmToolchain(25)`; Gradle downloads it when absent). The Restate SDK 2.11 requires JDK 25. The application runs with `--enable-native-access=ALL-UNNAMED`. |
 | Kotlin | 2.4.21 (already configured). |
 | Restate SDK | `2.11.0` for every `dev.restate` artifact, from one version property. |
 | HTTP API | http4k `6.61.0.0`: `http4k-core`, `http4k-server-jetty`, and `http4k-format-jackson`, from one pinned http4k BOM. Verify the current compatible release before implementation. |
-| Restate server | `docker.restate.dev/restatedev/restate:1.8.1`. The SDK's compatibility table does not list this pairing, so prove it with the first integration test. |
+| Restate server | `docker.restate.dev/restatedev/restate:1.8.1`, started by `sdk-testing`. Verified with SDK 2.11.0 by `FeeWorkflowIntegrationTest` and `FeeWorkflowRetryIntegrationTest`. |
 | Serialization | `kotlinx.serialization` for Restate payloads; Jackson for the REST adapter. |
-| Tests | Kotest, JUnit 5, optional `http4k-testing-kotest` matchers, and `dev.restate:sdk-testing:2.11.0` (needs Docker). |
+| Tests | `kotlin.test` on the JUnit 5 platform, `kotlinx-coroutines-test` (`runTest`), and `dev.restate:sdk-testing:2.11.0` (needs a Docker daemon). Kotest is not used. |
 
 Build setup: the current `build.gradle.kts` is the IDE template. Add `kotlin("plugin.serialization")`, `kotlin("plugin.allopen")`, the Restate Kotlin HTTP SDK, and the http4k dependencies above; set `group = "com.example"`, and replace `Main.kt` with `Application.kt`.
 
@@ -526,29 +530,24 @@ Ports:
 | 9070 | Restate admin API and UI |
 | 9080 | Restate service endpoint served by the application |
 
-Configuration:
+Configuration (environment variables, read by `infra/AppConfig.kt`; defaults in brackets):
 
-```yaml
-http:
-  public-port: 8081
-restate:
-  service-port: 9080
-  ingress-url: http://localhost:8080  # http://restate:8080 inside Compose
-  workflow-retention: 7d              # default is 24h
-fees:
-  api-wait-timeout: 10s
-  charge:
-    initial-delay: 200ms
-    max-delay: 30s
-```
+| Variable | Meaning |
+|---|---|
+| `FEE_API_PORT` | Public REST port [8081] |
+| `FEE_SDK_PORT` | Restate service endpoint port [9080] |
+| `RESTATE_INGRESS_URL` | Restate ingress base URL [http://localhost:8080; `http://restate:8080` in Compose] |
+| `FEE_WAIT_BUDGET_SECONDS` | Synchronous wait before `202 Accepted` [10] |
 
-`compose.yaml` should run the application and the pinned Restate server, expose the ports above, health-check both containers, and register the service deployment. The README must explain the host/Docker address difference (`host.docker.internal` where applicable).
+Workflow retention (7 days) is set in `Application.kt`. Charge retry delays (200 ms initial, factor 2, 30 s maximum, no attempt limit) are set in `FeeChargeObject`.
+
+`compose.yaml` should run the application and the pinned Restate server, expose the ports above, health-check both containers, and register the service deployment. The README must explain the host/Docker address difference (`host.docker.internal` where applicable). Current status: health checks are not yet defined (§19).
 
 ## 12. Testing strategy
 
 ### Pure unit tests
 
-Use Kotest `BehaviorSpec` with Given/When/Then scenarios. No Restate server or HTTP server is needed.
+Use `kotlin.test` with descriptive backtick names that read as Given/When/Then. No Restate server or HTTP server is needed.
 
 - 0.15% calculation for public amount `1000` returns public fee `1.5` and internal fee `150` USD cents.
 - Half-up rounding at both sides of the boundary.
@@ -563,7 +562,7 @@ Use Kotest `BehaviorSpec` with Given/When/Then scenarios. No Restate server or H
 
 ### Restate integration tests
 
-Use JUnit 5 with `sdk-testing`: `@RestateTest`, `@BindService`, and an injected `@RestateClient`. Name tests after the scenarios below.
+Use JUnit 5 with `sdk-testing`: `@RestateTest`, `@BindService`, and the ingress URL injected as `@RestateURL`. The tests drive the production `RestateFeeSubmission` adapter against that ingress, so they exercise the same HTTP path as the running app. The typed Restate client is not used: its serializer cannot read Kotlin type tags. Name tests after the scenarios below.
 
 Required scenarios:
 
@@ -651,6 +650,8 @@ Construct the `HttpHandler` with fake/in-memory ports and invoke it directly wit
 - Unsupported policy returns `422`.
 - Conflicting duplicate returns `409`.
 - Long-running workflow returns `202` and the GET route later returns `200`.
+
+Test file: `TransactionFeeRoutesTest`.
 
 Do not claim durable correctness from direct handler tests alone. At least one test must execute through a real Restate server.
 
@@ -745,3 +746,27 @@ The solution is complete when all of the following are demonstrable:
 - [http4k core and functional HTTP handlers](https://www.http4k.org/ecosystem/http4k/reference/core/)
 - [http4k direct handler testing](https://www.http4k.org/ecosystem/http4k/reference/testing/)
 - [http4k JSON formats](https://www.http4k.org/ecosystem/http4k/reference/json/)
+
+## 19. Implementation status (rev 5)
+
+Checked against the code on `feature/fee-workflow`. A requirement that is not listed as implemented is a gap, not a silent omission.
+
+| Requirement | Status |
+|---|---|
+| `POST /transaction/fee` success body matches the challenge, with raw-JSON assertion | Implemented, tested |
+| Legacy and ISO-8601 timestamps; GET returns canonical UTC | Implemented, tested |
+| Fee policy, rounding, zero fee as `NO_CHARGE` without provider call | Implemented, unit and Restate tested |
+| Request fingerprint; same ID with different data returns `409` | Implemented; adapter and Restate tested |
+| Charge idempotency key `fee:{transactionId}:{policyId}` | Implemented; fake provider enforces it |
+| Transient provider failures retried with the same key | Implemented; `FeeWorkflowRetryIntegrationTest` (two failures, then success) |
+| Permanent decline is terminal and never retried | Implemented; not yet covered by a Restate test |
+| Charge object shared `get` and GET fallback after workflow retention | Implemented (`FeeChargeObject.get`; adapter `status()` and duplicate checks) |
+| Charge object checked before workflow snapshot; charge conflict reported as `409` | Implemented; adapter tests |
+| Ledger write-once with identity check | Implemented; ledger conflict path not yet covered by a Restate test |
+| Recording retried after charge succeeded (`LedgerFaults` hook) | Not implemented |
+| Long outage (more than five failures) scenario | Not implemented as a test; retry policy has no attempt limit |
+| Concurrent conflicting submissions scenario | Not implemented as a test |
+| Process restart / replay scenario | Not implemented |
+| Structured logs and metrics (§13) | Not implemented |
+| Compose health checks for both containers (§11) | Not implemented; `compose.yaml` has no health checks |
+| `docker compose up --build` and clean-clone verification (§15) | Not yet run |

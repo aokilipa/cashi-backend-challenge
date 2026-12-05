@@ -1,0 +1,35 @@
+# Local stack: the fee API, the Restate server, and a one-off step that registers the service with Restate.
+# Versions are pinned: Restate server 1.8.1, Restate SDK 2.11.0 (see build.gradle.kts).
+services:
+  restate:
+    image: docker.restate.dev/restatedev/restate:1.8.1
+    ports:
+      - "8080:8080"   # ingress
+      - "9070:9070"   # admin API and UI
+
+  app:
+    build: .
+    ports:
+      - "8081:8081"   # public API
+    environment:
+      RESTATE_INGRESS_URL: http://restate:8080
+      FEE_SDK_PORT: "9080"
+      FEE_API_PORT: "8081"
+    depends_on:
+      - restate
+
+  register:
+    image: curlimages/curl:8.10.1
+    depends_on:
+      - app
+      - restate
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 30); do
+          curl -fsS -X POST http://restate:9070/deployments \
+            -H 'content-type: application/json' \
+            -d '{"uri":"http://app:9080"}' && exit 0
+          sleep 2
+        done
+        exit 1
