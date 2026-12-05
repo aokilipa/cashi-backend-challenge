@@ -6,8 +6,10 @@ import com.example.fees.api.SubmitResult
 import com.example.fees.api.WorkflowUnavailableException
 import com.example.fees.domain.ChargeReceipt
 import com.example.fees.domain.FeeCalculation
+import com.example.fees.domain.Outcome
 import com.example.fees.domain.Transaction
 import com.example.fees.domain.WorkflowStatus
+import com.example.fees.domain.getOrReturn
 import com.example.fees.workflow.ChargeOutcome
 import com.example.fees.workflow.ChargeRecord
 import com.example.fees.workflow.FeeRecord
@@ -19,14 +21,18 @@ import org.http4k.core.HttpHandler
 import org.http4k.core.Method
 import org.http4k.core.Request
 import org.http4k.core.Response
+import java.io.IOException
 import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+/** Ok: keep going. Fail: the submission's final result. */
+private typealias Step<T> = Outcome<T, SubmitResult>
+
 /**
  * Submits fee workflows through the Restate HTTP ingress. Duplicates are decided from stored state:
- * the ledger, then the workflow snapshot. A matching request attaches to the existing run; it never starts a second one.
+ * the ledger, then the charge, then the workflow snapshot. A matching request attaches to the existing run; it never starts a second one.
  */
 class RestateFeeSubmission(
     private val ingress: HttpHandler,
@@ -36,35 +42,51 @@ class RestateFeeSubmission(
 
     override fun submit(transaction: Transaction, fingerprint: String): SubmitResult {
         val id = transaction.transactionId
-
-        ledgerRecord(id)?.let { record ->
-            return if (record.requestFingerprint == fingerprint) SubmitResult.Settled(viewOf(record.transaction, record.requestFingerprint, record.status, record.fee, record.charge, null, record.recordedAt, record.recordedAt))
-            else SubmitResult.Conflict(id)
-        }
-
+        checkLedger(id, fingerprint).getOrReturn { return it }
         val charged = chargeRecord(id)
-        if (charged != null && charged.fingerprint != fingerprint) return SubmitResult.Conflict(id)
-
+        checkCharge(id, charged, fingerprint).getOrReturn { return it }
         val existing = snapshot(id)
-        if (existing != null && existing.fingerprint != fingerprint) return SubmitResult.Conflict(id)
-        if (existing == null && charged?.outcome is ChargeOutcome.Declined) return SubmitResult.Declined(declinedView(charged))
-        if (existing == null) {
-            val accepted = post("/FeeWorkflow/$id/run/send", json.encodeToString(FeeWorkflowRequest(transaction, fingerprint)))
-            if (!accepted.status.successful) throw WorkflowUnavailableException("Restate ingress returned ${accepted.status.code}")
-        }
+        checkRun(id, existing, charged, fingerprint).getOrReturn { return it }
+        if (existing == null) startRun(transaction, fingerprint)
+        return awaitResult(transaction, fingerprint)
+    }
 
+    override fun status(transactionId: String): FeeView? = snapshot(transactionId)?.let { viewOf(it) }
+        ?: ledgerRecord(transactionId)?.let { viewOf(it.transaction, it.requestFingerprint, it.status, it.fee, it.charge, null, it.recordedAt, it.recordedAt) }
+        ?: chargeRecord(transactionId)?.takeIf { it.outcome is ChargeOutcome.Declined }?.let { declinedView(it) }
+
+    private fun checkLedger(id: String, fingerprint: String): Step<Unit> {
+        val record = ledgerRecord(id) ?: return Outcome.Ok(Unit)
+        val result = if (record.requestFingerprint == fingerprint) {
+            SubmitResult.Settled(viewOf(record.transaction, record.requestFingerprint, record.status, record.fee, record.charge, null, record.recordedAt, record.recordedAt))
+        } else {
+            SubmitResult.Conflict(id)
+        }
+        return Outcome.Fail(result)
+    }
+
+    private fun checkCharge(id: String, charged: ChargeRecord?, fingerprint: String): Step<Unit> =
+        if (charged != null && charged.fingerprint != fingerprint) Outcome.Fail(SubmitResult.Conflict(id))
+        else Outcome.Ok(Unit)
+
+    private fun checkRun(id: String, existing: FeeWorkflowState?, charged: ChargeRecord?, fingerprint: String): Step<Unit> = when {
+        existing != null && existing.fingerprint != fingerprint -> Outcome.Fail(SubmitResult.Conflict(id))
+        existing == null && charged != null && charged.outcome is ChargeOutcome.Declined -> Outcome.Fail(SubmitResult.Declined(declinedView(charged)))
+        else -> Outcome.Ok(Unit)
+    }
+
+    private fun startRun(transaction: Transaction, fingerprint: String) {
+        val accepted = post("/FeeWorkflow/${transaction.transactionId}/run/send", json.encodeToString(FeeWorkflowRequest(transaction, fingerprint)))
+        if (!accepted.status.successful) throw WorkflowUnavailableException("Restate ingress returned ${accepted.status.code}")
+    }
+
+    /** Polls the snapshot until the run settles or the wait budget ends. */
+    private fun awaitResult(transaction: Transaction, fingerprint: String): SubmitResult {
+        val id = transaction.transactionId
         val deadline = System.nanoTime() + waitBudget.inWholeNanoseconds
         while (true) {
             val current = snapshot(id)
-            if (current != null) {
-                if (current.fingerprint != fingerprint) return SubmitResult.Conflict(id)
-                when (current.status) {
-                    WorkflowStatus.RECORDED, WorkflowStatus.NO_CHARGE -> return SubmitResult.Settled(viewOf(current))
-                    WorkflowStatus.FAILED ->
-                        return if (current.failureCode == "TRANSACTION_CONFLICT") SubmitResult.Conflict(id) else SubmitResult.Declined(viewOf(current))
-                    else -> Unit
-                }
-            }
+            settle(id, current, fingerprint).getOrReturn { return it }
             if (System.nanoTime() >= deadline) {
                 return SubmitResult.Pending(current?.let { viewOf(it) } ?: viewOf(transaction, fingerprint, WorkflowStatus.RECEIVED, null, null, null, Instant.now(), null))
             }
@@ -72,9 +94,16 @@ class RestateFeeSubmission(
         }
     }
 
-    override fun status(transactionId: String): FeeView? = snapshot(transactionId)?.let { viewOf(it) }
-        ?: ledgerRecord(transactionId)?.let { viewOf(it.transaction, it.requestFingerprint, it.status, it.fee, it.charge, null, it.recordedAt, it.recordedAt) }
-        ?: chargeRecord(transactionId)?.takeIf { it.outcome is ChargeOutcome.Declined }?.let { declinedView(it) }
+    /** Maps a snapshot to the final result, or Ok while the run is still in progress. */
+    private fun settle(id: String, state: FeeWorkflowState?, fingerprint: String): Step<Unit> = when {
+        state == null -> Outcome.Ok(Unit)
+        state.fingerprint != fingerprint -> Outcome.Fail(SubmitResult.Conflict(id))
+        state.status == WorkflowStatus.RECORDED || state.status == WorkflowStatus.NO_CHARGE -> Outcome.Fail(SubmitResult.Settled(viewOf(state)))
+        state.status == WorkflowStatus.FAILED -> Outcome.Fail(
+            if (state.failureCode == "TRANSACTION_CONFLICT") SubmitResult.Conflict(id) else SubmitResult.Declined(viewOf(state)),
+        )
+        else -> Outcome.Ok(Unit)
+    }
 
     private fun declinedView(record: ChargeRecord): FeeView {
         val receipt = (record.outcome as ChargeOutcome.Declined).receipt
@@ -93,11 +122,14 @@ class RestateFeeSubmission(
         return if (body.isBlank() || body == "null") null else json.decodeFromString(body)
     }
 
-    private fun post(path: String, body: String? = null): Response = try {
+    /** Only network faults count as "unavailable". Anything else is a bug and should surface as a 500. */
+    private fun post(path: String, body: String? = null): Response {
         val request = Request(Method.POST, path)
-        ingress(if (body == null) request else request.header("Content-Type", "application/json").body(body))
-    } catch (e: Exception) {
-        throw WorkflowUnavailableException("Restate ingress is unreachable", e)
+        return try {
+            ingress(if (body == null) request else request.header("Content-Type", "application/json").body(body))
+        } catch (e: IOException) {
+            throw WorkflowUnavailableException("Restate ingress is unreachable", e)
+        }
     }
 
     private fun viewOf(state: FeeWorkflowState) = viewOf(state.transaction, state.fingerprint, state.status, state.fee, state.charge, state.failureCode, state.updatedAt, state.recordedAt)

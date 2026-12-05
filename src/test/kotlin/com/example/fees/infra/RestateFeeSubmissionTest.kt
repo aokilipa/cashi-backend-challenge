@@ -27,6 +27,11 @@ import org.http4k.core.Status
 import java.math.BigDecimal
 import java.time.Instant
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.test.assertFailsWith
+import org.http4k.client.JavaHttpClient
+import org.http4k.filter.ClientFilters
+import org.http4k.core.Uri
+import org.http4k.core.then
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -181,5 +186,21 @@ class RestateFeeSubmissionTest {
         val view = assertIs<SubmitResult.Settled>(submission.submit(transaction, fingerprint)).view
 
         assertEquals(recorded, view.recordedAt)
+    }
+
+    @Test
+    fun `a network fault reaching the ingress is a workflow-unavailable error`() {
+        val unreachable = ClientFilters.SetBaseUriFrom(Uri.of("http://127.0.0.1:1")).then(JavaHttpClient())
+        val submission = RestateFeeSubmission(unreachable, waitBudget = 1000.milliseconds)
+
+        assertFailsWith<WorkflowUnavailableException> { submission.submit(transaction, fingerprint) }
+    }
+
+    @Test
+    fun `a bug on the ingress path is not reported as the workflow being unavailable`() {
+        val broken: HttpHandler = { error("ingress bug") }
+        val submission = RestateFeeSubmission(broken, waitBudget = 1000.milliseconds)
+
+        assertFailsWith<IllegalStateException> { submission.submit(transaction, fingerprint) }
     }
 }
