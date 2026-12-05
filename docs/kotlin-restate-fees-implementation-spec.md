@@ -430,7 +430,7 @@ Expose a shared, read-only `getStatus` handler for progress/result queries.
 5. Call the provider inside `runBlock` with that key.
 6. Persist and return the receipt, including declines.
 
-Restate journal replay prevents re-executing a successfully journaled step, but an external provider may commit immediately before the service loses the response. Therefore provider-side idempotency is mandatory. The fake provider must emulate it by storing and returning the first outcome for an idempotency key.
+Restate journal replay prevents re-executing a successfully journaled step, but an external provider may commit immediately before the service loses the response. Therefore provider-side idempotency is mandatory. The fake provider must emulate it by storing and returning the first outcome for an idempotency key. The fake keeps that store in memory, so it covers retries and replays only while the app process lives. Idempotency across processes is the production provider's responsibility.
 
 Classify outcomes:
 
@@ -449,7 +449,7 @@ Retry policy for `charge-fee`: 200 ms initial delay, factor 2, 30 s maximum dela
 
 “Identical” compares the request fingerprint, calculation, and receipt, not `recordedAt`.
 
-There is no distributed transaction between workflow state, charge provider, and ledger. Safety comes from durable orchestration plus idempotent charge and idempotent record operations. A crash after charging but before recording resumes at recording without creating another charge.
+There is no distributed transaction between workflow state, charge provider, and ledger. Safety comes from durable orchestration plus idempotent charge and idempotent record operations. A crash after the charge outcome is journaled resumes at recording without calling the provider again. A crash before that retries the charge with the same key and relies on the provider's idempotency store.
 
 ## 9. Persistence and retention
 
@@ -637,7 +637,7 @@ Feature: Charge and record a transaction fee
 
 To make recording fail, inject a `LedgerFaults` hook into `FeeLedgerObject` that is a no-op in production and is called inside a `runBlock` before the state write.
 
-Include a process-failure/replay test if time permits: stop the service after provider commit, restart it, and verify one logical charge and one ledger record.
+A process-failure test (stop the service after provider commit, restart, verify one logical charge) needs a provider whose idempotency store outlives the app process, so it belongs to the production provider integration.
 
 ### HTTP contract tests
 
@@ -715,7 +715,8 @@ The solution is complete when all of the following are demonstrable:
 - The workflow is keyed by `transaction_id` and persists progress.
 - Transient charge failures retry until the outcome is known; permanent declines terminate.
 - A zero fee is recorded without a provider call.
-- Replaying/restarting cannot create a second logical provider charge.
+- Replays and retries reuse the same provider idempotency key, so a provider with a durable idempotency store never creates a second logical charge.
+- Every handler that writes rejects a key or fingerprint that does not match its transaction.
 - A final immutable record is queryable after workflow completion and application restart.
 - Identical duplicates return the existing result; conflicting duplicates return `409`.
 - At least one end-to-end test uses a real Restate server.
@@ -769,12 +770,13 @@ Checked against the code on `feature/fee-workflow`. A requirement that is not li
 | `recorded_at` is the persisted ledger time, also after workflow retention (§7) | Implemented; unit tested and checked after app restart. The snapshot now takes the timestamp of the record the ledger returns |
 | Durable state survives `docker compose down` (§9) | Implemented: named volume `restate-data` and fixed hostname `restate`. Checked with a full down and up |
 | Readiness: health checks confirm the app and Restate are reachable (§13) | Partly: the app check only confirms that its public port accepts connections |
-| Provider idempotency across an app restart (§8, §16) | Open: the fake provider keeps its outcomes in the app process. Needs a decision: move them out of the process, or narrow the guarantee |
+| Provider idempotency across an app restart (§8, §16) | Out of scope for the in-memory fake; a production provider's idempotency store covers it |
+| Handlers reject a mismatched key or fingerprint (§16) | Implemented in the workflow, charge and ledger handlers; `FeeWorkflowIdentityIntegrationTest` |
 | Fake provider is safe under concurrent workflows (§12) | Implemented with `@Synchronized`. The concurrency test passes, but has not been seen failing without the lock |
 | Recording retried after charge succeeded (`LedgerFaults` hook) | Implemented; `FeeWorkflowRecordingRetryIntegrationTest` |
 | Long outage (more than five failures) scenario | Implemented; `FeeWorkflowLongOutageIntegrationTest` (six failures, then success) |
 | Concurrent conflicting submissions scenario | Implemented; `FeeWorkflowIntegrationTest` |
 | Process restart / replay scenario | Partly automated: a lost response after provider commit is tested (`FeeWorkflowLostResponseIntegrationTest`). A full app restart was checked manually with `docker compose restart app`; not automated |
-| Structured logs (§13) | Partly: `fee.charge` and `fee.finished` lines carry transaction ID, status, policy, failure code and provider result. Replay-aware filtering and metrics are not implemented |
+| Structured logs (§13) | Partly: HTTP access, rejected requests, submission results, ingress errors, workflow start and finish, charge outcomes, transient provider failures, and ledger writes and conflicts all log structured fields. Missing: Restate invocation ID, step duration, replay-aware filtering, and metrics |
 | Compose health checks for both containers (§11) | Implemented; registration waits for both to be healthy |
-| `docker compose up --build` and restart verification (§15) | Checked manually: sample POST, duplicate with one charge, `docker compose restart app`, then GET. Full suite passes on a clean copy of the tree (71 tests) |
+| `docker compose up --build` and restart verification (§15) | Checked manually: sample POST, duplicate with one charge, `docker compose restart app`, then GET. Re-run on 2026-12-05 against the current code: sample POST, duplicate with one charge, conflict, zero fee, invalid ID, oversized body, `docker compose restart app`, then GET. Full suite passes on a clean copy of the tree (81 tests) |

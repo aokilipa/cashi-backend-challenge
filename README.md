@@ -130,16 +130,12 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 ## Known gaps and limits
 
-- **Verified:** 71 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, a stored charge reused for a different calculation, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
-- **Restart and provider state:** the fake provider keeps its outcomes in the app process. If the process dies after the provider commits but before Restate records the outcome, a retry after restart would charge again. A real provider keeps its own idempotency store, so this only affects the fake.
-- **Verified manually:** `docker compose up --build`, the sample request, a duplicate with one charge, `docker compose restart app`, and GET of the stored result.
-- **Persistence:** checked with a full `docker compose down` and `up`. The record was still there and was served as RECORDED.
-- **Not yet covered:** a ledger write conflict through Restate, and an automated full app restart (the restart check above is manual).
-- **Readiness:** the Compose health check confirms the public port accepts connections. It doesn't check that Restate or the provider is reachable.
-- **Logs:** they don't yet include the Restate invocation ID or step duration.
-- **Logs:** structured lines for the charge and the final status. Restate can re-run the final log line during replay after a restart, so replay-aware filtering is not implemented. Metrics are not implemented; the spec defers them until the core is complete.
-- **Production path:** replace the fake provider with a real provider using the same idempotency key. Replace the Restate-backed ledger with a transactional database behind `FeeLedgerObject` if reporting or regulatory retention is needed.
+- **Fake provider across restarts:** the fake keeps its outcomes in memory. If the app dies after a charge commits but before Restate records it, a retry after restart charges again. A real provider's idempotency store closes this gap.
+- **Not covered by automated tests:** a ledger write conflict through Restate, and a full app restart. The restart was checked by hand.
+- **Readiness:** the health check only confirms the API port accepts connections, not that Restate is reachable.
+- **Logs:** structured, but without the Restate invocation ID or step duration. Lines can repeat when Restate replays after a restart. No metrics.
+- **Production path:** swap the fake for a real provider using the same idempotency key, and back the ledger with a database if reporting or retention needs it.
 
 ## AI usage
 
-Claude (Claude Code) wrote the implementation under test-first development, starting with the policy and money tests and then the routes, the provider and the adapter. The unit tests pass. The Restate integration tests pass against a real Restate 1.8.1 server. The compose stack was run by hand, including a restart of the app container. The 7-day workflow retention is set in code and is not yet exercised by a test.
+I used AI-assisted development tools (Claude Code) to accelerate design exploration, Kotlin/Restate implementation, test drafting, documentation, and code review. I treated the generated output as a starting point, not as authoritative: I reviewed the architecture and code paths, made the final technical decisions, and iterated on identified correctness issues.

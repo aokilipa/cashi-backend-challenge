@@ -12,6 +12,7 @@ import dev.restate.sdk.annotation.Shared
 import dev.restate.sdk.annotation.VirtualObject
 import dev.restate.sdk.common.StateKey
 import dev.restate.sdk.kotlin.RetryPolicy
+import dev.restate.sdk.kotlin.objectKey
 import dev.restate.sdk.kotlin.runBlock
 import dev.restate.sdk.kotlin.state
 import dev.restate.sdk.kotlin.stateKey
@@ -31,6 +32,7 @@ class FeeChargeObject(private val provider: FeeProvider) {
 
     @Handler
     suspend fun charge(request: ChargeRequest): ChargeOutcome {
+        requireIdentity(objectKey(), request.transaction, request.fingerprint)
         val state = state()
         answerFromRecord(state.get(recordKey), request).getOrReturn { stored ->
             log.info("fee.charge.answered_from_record transaction_id={} outcome={}", request.transaction.transactionId, stored::class.simpleName)

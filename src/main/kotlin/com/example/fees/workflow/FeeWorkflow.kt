@@ -32,6 +32,7 @@ class FeeWorkflow {
     @Handler
     suspend fun run(request: FeeWorkflowRequest): FeeWorkflowState {
         val transactionId = workflowKey()
+        requireIdentity(transactionId, request.transaction, request.fingerprint)
         log.info("fee.run transaction_id={}", transactionId)
         val received = save(FeeWorkflowState(request.fingerprint, request.transaction, WorkflowStatus.RECEIVED, updatedAt = restateNow()))
 

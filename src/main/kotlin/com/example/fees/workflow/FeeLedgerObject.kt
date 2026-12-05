@@ -33,6 +33,7 @@ class FeeLedgerObject(private val faults: LedgerFaults = LedgerFaults.None) {
     /** Write-once: the same record returns the stored one; a different record is a terminal conflict. */
     @Handler
     suspend fun record(record: FeeRecord): FeeRecord {
+        requireIdentity(objectKey(), record.transaction, record.requestFingerprint)
         val state = state()
         val existing = state.get(recordKey)
         if (existing != null) {
