@@ -11,6 +11,7 @@ import com.example.fees.domain.RawTransaction
 import com.example.fees.domain.RequestFingerprint
 import com.example.fees.domain.Transaction
 import com.example.fees.domain.TransactionNormalizer
+import com.example.fees.domain.getOrThrow
 import com.example.fees.domain.WorkflowStatus
 import com.example.fees.workflow.ChargeOutcome
 import com.example.fees.workflow.ChargeRecord
@@ -34,7 +35,7 @@ class RestateFeeSubmissionTest {
 
     private val transaction = TransactionNormalizer.normalize(
         RawTransaction("txn_001", BigDecimal("1000"), "USD", "FIAT", "Mobile Top Up", "SETTLED - PENDING FEE", "2023-08-30 15:42:17.610059"),
-    )
+    ).getOrThrow()
     private val fingerprint = RequestFingerprint.of(transaction)
     private val fee = FeeCalculation(150, "USD", "mobile-top-up-fiat-v1", 1, BigDecimal("0.0015"), "Standard fee rate of 0.15%")
     private val receipt = ChargeReceipt("chg_1", "fee:txn_001:mobile-top-up-fiat-v1", ChargeStatus.CHARGED, processedAt = Instant.parse("2026-12-04T10:00:00Z"))

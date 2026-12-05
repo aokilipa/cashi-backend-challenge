@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 
 class TransactionNormalizerTest {
@@ -21,7 +21,7 @@ class TransactionNormalizerTest {
 
     @Test
     fun `the supplied sample normalizes to a USD top-up in cents with a UTC timestamp`() {
-        val tx = TransactionNormalizer.normalize(sample)
+        val tx = TransactionNormalizer.normalize(sample).getOrThrow()
 
         assertEquals("txn_001", tx.transactionId)
         assertEquals(100_000L, tx.amountMinor)
@@ -33,9 +33,9 @@ class TransactionNormalizerTest {
 
     @Test
     fun `the legacy timestamp and the ISO-8601 form of the same instant produce the same fingerprint`() {
-        val legacy = RequestFingerprint.of(TransactionNormalizer.normalize(sample))
+        val legacy = RequestFingerprint.of(TransactionNormalizer.normalize(sample).getOrThrow())
         val iso = RequestFingerprint.of(
-            TransactionNormalizer.normalize(sample.copy(createdAt = "2023-08-30T15:42:17.610059Z")),
+            TransactionNormalizer.normalize(sample.copy(createdAt = "2023-08-30T15:42:17.610059Z")).getOrThrow(),
         )
 
         assertEquals(legacy, iso)
@@ -43,93 +43,82 @@ class TransactionNormalizerTest {
 
     @Test
     fun `changing the amount changes the fingerprint`() {
-        val original = RequestFingerprint.of(TransactionNormalizer.normalize(sample))
-        val changed = RequestFingerprint.of(TransactionNormalizer.normalize(sample.copy(amount = BigDecimal("2000"))))
+        val original = RequestFingerprint.of(TransactionNormalizer.normalize(sample).getOrThrow())
+        val changed = RequestFingerprint.of(TransactionNormalizer.normalize(sample.copy(amount = BigDecimal("2000"))).getOrThrow())
 
         assertNotEquals(original, changed)
     }
 
     @Test
     fun `an unknown transaction type is an unsupported fee policy`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(type = "Card Payment"))
-        }
+        val error = rejection(sample.copy(type = "Card Payment"))
+
         assertEquals("UNSUPPORTED_FEE_POLICY", error.code)
     }
 
     @Test
     fun `a crypto asset has no fee policy yet`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(assetType = "CRYPTO", asset = "BTC"))
-        }
+        val error = rejection(sample.copy(assetType = "CRYPTO", asset = "BTC"))
+
         assertEquals("UNSUPPORTED_FEE_POLICY", error.code)
     }
 
     @Test
     fun `an unexpected state is a validation failure`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(state = "PENDING"))
-        }
+        val error = rejection(sample.copy(state = "PENDING"))
+
         assertEquals("VALIDATION_FAILED", error.code)
     }
 
     @Test
     fun `an unparseable timestamp is a validation failure`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(createdAt = "30/08/2023"))
-        }
+        val error = rejection(sample.copy(createdAt = "30/08/2023"))
+
         assertEquals("VALIDATION_FAILED", error.code)
     }
 
     @Test
     fun `a blank transaction ID is an invalid request, not a crash`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(transactionId = " "))
-        }
+        val error = rejection(sample.copy(transactionId = " "))
+
         assertEquals("INVALID_REQUEST", error.code)
     }
 
     @Test
     fun `a transaction ID with path characters is an invalid request`() {
         for (id in listOf("a/b", "a?b", "a b", "a%2Fb")) {
-            val error = assertFailsWith<FeeValidationException> {
-                TransactionNormalizer.normalize(sample.copy(transactionId = id))
-            }
-            assertEquals("INVALID_REQUEST", error.code, id)
+            assertEquals("INVALID_REQUEST", rejection(sample.copy(transactionId = id)).code, id)
         }
     }
 
     @Test
     fun `a transaction ID longer than 128 characters is an invalid request`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(transactionId = "x".repeat(129)))
-        }
+        val error = rejection(sample.copy(transactionId = "x".repeat(129)))
+
         assertEquals("INVALID_REQUEST", error.code)
     }
 
     @Test
     fun `an over-long created_at is a validation failure`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(createdAt = "2023-08-30 " + "1".repeat(100)))
-        }
+        val error = rejection(sample.copy(createdAt = "2023-08-30 " + "1".repeat(100)))
+
         assertEquals("VALIDATION_FAILED", error.code)
     }
 
     @Test
     fun `an amount with an extreme exponent is rejected without expanding it`() {
-        val error = assertFailsWith<FeeValidationException> {
-            TransactionNormalizer.normalize(sample.copy(amount = BigDecimal("1E+1000000000")))
-        }
+        val error = rejection(sample.copy(amount = BigDecimal("1E+1000000000")))
+
         assertEquals("VALIDATION_FAILED", error.code)
     }
 
     @Test
     fun `dot-segments are invalid transaction IDs because URL clients may normalize them away`() {
         for (id in listOf(".", "..", "-leading")) {
-            val error = assertFailsWith<FeeValidationException> {
-                TransactionNormalizer.normalize(sample.copy(transactionId = id))
-            }
-            assertEquals("INVALID_REQUEST", error.code, id)
+            assertEquals("INVALID_REQUEST", rejection(sample.copy(transactionId = id)).code, id)
         }
     }
+
+    private fun rejection(raw: RawTransaction): FeeValidationException =
+        assertIs<Outcome.Fail<FeeValidationException>>(TransactionNormalizer.normalize(raw)).error
 }

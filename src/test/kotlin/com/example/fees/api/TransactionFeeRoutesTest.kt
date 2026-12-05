@@ -294,4 +294,21 @@ class TransactionFeeRoutesTest {
         assertEquals(Status.BAD_REQUEST, response.status)
         assertTrue(endless.consumed <= 8 * 1024 + 1, "read ${endless.consumed} bytes")
     }
+
+    @Test
+    fun `GET not-found reports the request path as instance, not the submit path`() {
+        val response = handler(Request(Method.GET, "/transaction/txn_404/fee"))
+
+        assertTrue(response.bodyString().contains("\"instance\":\"/transaction/txn_404/fee\""), response.bodyString())
+    }
+
+    @Test
+    fun `a body that is not a fee request object returns 400 INVALID_REQUEST`() {
+        for (body in listOf("[]", "\"text\"", sampleBody.replace("\"amount\":1000,", ""))) {
+            val response = handler(post(body))
+
+            assertEquals(Status.BAD_REQUEST, response.status, body)
+            assertTrue(response.bodyString().contains("\"code\":\"INVALID_REQUEST\""), response.bodyString())
+        }
+    }
 }
