@@ -122,4 +122,14 @@ class TransactionNormalizerTest {
         }
         assertEquals("VALIDATION_FAILED", error.code)
     }
+
+    @Test
+    fun `dot-segments are invalid transaction IDs because URL clients may normalize them away`() {
+        for (id in listOf(".", "..", "-leading")) {
+            val error = assertFailsWith<FeeValidationException> {
+                TransactionNormalizer.normalize(sample.copy(transactionId = id))
+            }
+            assertEquals("INVALID_REQUEST", error.code, id)
+        }
+    }
 }

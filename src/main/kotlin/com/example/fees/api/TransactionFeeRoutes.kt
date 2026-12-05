@@ -27,10 +27,8 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
     )
 
     private fun submit(request: Request): Response {
-        val raw = request.bodyString()
-        if (raw.length > MAX_BODY_CHARS) {
-            return problem(Status.BAD_REQUEST, "INVALID_REQUEST", "The request body is too large")
-        }
+        val raw = readBounded(request)
+            ?: return problem(Status.BAD_REQUEST, "INVALID_REQUEST", "The request body is too large")
         val body = try {
             FeeJson.mapper.readValue<FeeRequestDto>(raw)
         } catch (_: Exception) {
@@ -181,5 +179,11 @@ data class ProblemBody(
     val transactionId: String?,
 )
 
-/** Generous for the fee request (about 300 bytes); anything larger is refused before parsing. */
-private const val MAX_BODY_CHARS = 8 * 1024
+/** Generous for the fee request (about 300 bytes). Counted in bytes, and read with a bound so memory stays capped. */
+private const val MAX_BODY_BYTES = 8 * 1024
+
+/** Reads at most [MAX_BODY_BYTES] bytes; returns null when the body is longer. */
+private fun readBounded(request: Request): String? {
+    val bytes = request.body.stream.readNBytes(MAX_BODY_BYTES + 1)
+    return if (bytes.size > MAX_BODY_BYTES) null else String(bytes, Charsets.UTF_8)
+}

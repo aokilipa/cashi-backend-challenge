@@ -3,6 +3,10 @@
 services:
   restate:
     image: docker.restate.dev/restatedev/restate:1.8.1
+    # Restate names its data directory after the hostname, so pin it: a recreated container keeps the same data.
+    hostname: restate
+    volumes:
+      - restate-data:/restate-data   # journal, state and ledger; survives `docker compose down`
     ports:
       - "8080:8080"   # ingress
       - "9070:9070"   # admin API and UI
@@ -47,3 +51,6 @@ services:
           sleep 2
         done
         exit 1
+
+volumes:
+  restate-data:

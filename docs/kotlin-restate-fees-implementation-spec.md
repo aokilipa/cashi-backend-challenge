@@ -763,10 +763,13 @@ Checked against the code on `feature/fee-workflow`. A requirement that is not li
 | Charge object shared `get` and GET fallback after workflow retention | Implemented (`FeeChargeObject.get`; adapter `status()` and duplicate checks) |
 | Charge object checked before workflow snapshot; charge conflict reported as `409` | Implemented; adapter tests |
 | Ledger write-once with identity check | Implemented; ledger conflict path not yet covered by a Restate test |
-| Transaction IDs are a bounded URL-safe alphabet; malformed IDs return `400 INVALID_REQUEST` (§14) | Implemented; unit and live-stack tested |
-| Request and field limits: body over 8 KB, `created_at` over 64 characters, extreme amount exponents (§14) | Implemented; unit tested. The body is still read in full before the cap applies |
+| Transaction IDs: 1–128 URL-safe characters starting with a letter or digit; `.` and `..` are rejected; malformed IDs return `400 INVALID_REQUEST` (§14) | Implemented; unit and live-stack tested |
+| Request and field limits: body over 8 KB (bytes, bounded read), `created_at` over 64 characters, extreme amount exponents (§14) | Implemented; unit tested, including an endless body that is refused after at most 8 KB + 1 byte |
 | A stored charge answers only the same request and calculation; otherwise `Conflict` (§8 step 3) | Implemented; Restate tested through the ingress |
-| `recorded_at` is the persisted ledger time, also after workflow retention (§7) | Implemented; unit tested and checked after app restart |
+| `recorded_at` is the persisted ledger time, also after workflow retention (§7) | Implemented; unit tested and checked after app restart. The snapshot now takes the timestamp of the record the ledger returns |
+| Durable state survives `docker compose down` (§9) | Implemented: named volume `restate-data` and fixed hostname `restate`. Checked with a full down and up |
+| Readiness: health checks confirm the app and Restate are reachable (§13) | Partly: the app check only confirms that its public port accepts connections |
+| Provider idempotency across an app restart (§8, §16) | Open: the fake provider keeps its outcomes in the app process. Needs a decision: move them out of the process, or narrow the guarantee |
 | Fake provider is safe under concurrent workflows (§12) | Implemented with `@Synchronized`. The concurrency test passes, but has not been seen failing without the lock |
 | Recording retried after charge succeeded (`LedgerFaults` hook) | Implemented; `FeeWorkflowRecordingRetryIntegrationTest` |
 | Long outage (more than five failures) scenario | Implemented; `FeeWorkflowLongOutageIntegrationTest` (six failures, then success) |
@@ -774,4 +777,4 @@ Checked against the code on `feature/fee-workflow`. A requirement that is not li
 | Process restart / replay scenario | Partly automated: a lost response after provider commit is tested (`FeeWorkflowLostResponseIntegrationTest`). A full app restart was checked manually with `docker compose restart app`; not automated |
 | Structured logs (§13) | Partly: `fee.charge` and `fee.finished` lines carry transaction ID, status, policy, failure code and provider result. Replay-aware filtering and metrics are not implemented |
 | Compose health checks for both containers (§11) | Implemented; registration waits for both to be healthy |
-| `docker compose up --build` and restart verification (§15) | Checked manually: sample POST, duplicate with one charge, `docker compose restart app`, then GET. Full suite passes on a clean copy of the tree (69 tests) |
+| `docker compose up --build` and restart verification (§15) | Checked manually: sample POST, duplicate with one charge, `docker compose restart app`, then GET. Full suite passes on a clean copy of the tree (71 tests) |

@@ -269,4 +269,29 @@ class TransactionFeeRoutesTest {
 
         assertTrue(body.contains("\"recorded_at\":\"2026-12-04T10:00:00Z\""), body)
     }
+
+    @Test
+    fun `an endless body is refused after reading no more than the byte limit`() {
+        val endless = object : java.io.InputStream() {
+            var consumed = 0L
+            override fun read(): Int {
+                consumed++
+                return 'a'.code
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                consumed += len
+                java.util.Arrays.fill(b, off, off + len, 'a'.code.toByte())
+                return len
+            }
+        }
+
+        val response = handler(
+            Request(Method.POST, "/transaction/fee")
+                .header("Content-Type", "application/json")
+                .body(org.http4k.core.Body(endless)),
+        )
+
+        assertEquals(Status.BAD_REQUEST, response.status)
+        assertTrue(endless.consumed <= 8 * 1024 + 1, "read ${endless.consumed} bytes")
+    }
 }

@@ -6,8 +6,9 @@
 
 - `amount` and `fee` are major-unit decimals. `amount: 1000` means USD 1000.00, so the fee is USD 1.50 and is returned as `1.5`.
 - Fee rate: 0.15% (`rate: 0.0015`), rounded half-up to the cent. Amounts up to USD 3.33 give a zero fee, which is recorded as `NO_CHARGE` without calling the provider.
-- `transaction_id` is the idempotency key. An identical repeat returns the stored result. A different payload for the same ID returns `409 TRANSACTION_CONFLICT`. IDs are 1–128 letters, digits, `_ . : -`, because they become Restate keys and URL path segments; anything else returns `400 INVALID_REQUEST`.
-- Request limits: bodies over 8 KB and `created_at` values over 64 characters are refused; amounts with extreme exponents are rejected before any arithmetic.
+- `transaction_id` is the idempotency key. An identical repeat returns the stored result. A different payload for the same ID returns `409 TRANSACTION_CONFLICT`. IDs are 1–128 characters from `A–Z a–z 0–9 _ . : -`, starting with a letter or digit, because they become Restate keys and URL path segments. `.` and `..` are rejected because URL clients can normalize them away. Anything else returns `400 INVALID_REQUEST`.
+- Request limits: bodies over 8 KB (bytes, read with a bound so memory stays capped) and `created_at` values over 64 characters are refused; amounts with extreme exponents are rejected before any arithmetic.
+- Persistence: Restate keeps the journal, state and ledger in the `restate-data` volume. `docker compose down` keeps them; `docker compose down -v` deletes them. The Restate container has a fixed hostname because Restate names its data directory after it.
 - `created_at` accepts the challenge format (`2023-08-30 15:42:17.610059`) and ISO-8601. Input without a time zone is read as UTC.
 - The fee provider is an in-memory fake. No real payment data is handled.
 
@@ -129,10 +130,13 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 ## Known gaps and limits
 
-- **Verified:** 69 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, a stored charge reused for a different calculation, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
+- **Verified:** 71 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, a stored charge reused for a different calculation, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
 - **Restart and provider state:** the fake provider keeps its outcomes in the app process. If the process dies after the provider commits but before Restate records the outcome, a retry after restart would charge again. A real provider keeps its own idempotency store, so this only affects the fake.
 - **Verified manually:** `docker compose up --build`, the sample request, a duplicate with one charge, `docker compose restart app`, and GET of the stored result.
+- **Persistence:** checked with a full `docker compose down` and `up`. The record was still there and was served as RECORDED.
 - **Not yet covered:** a ledger write conflict through Restate, and an automated full app restart (the restart check above is manual).
+- **Readiness:** the Compose health check confirms the public port accepts connections. It doesn't check that Restate or the provider is reachable.
+- **Logs:** they don't yet include the Restate invocation ID or step duration.
 - **Logs:** structured lines for the charge and the final status. Restate can re-run the final log line during replay after a restart, so replay-aware filtering is not implemented. Metrics are not implemented; the spec defers them until the core is complete.
 - **Production path:** replace the fake provider with a real provider using the same idempotency key. Replace the Restate-backed ledger with a transactional database behind `FeeLedgerObject` if reporting or regulatory retention is needed.
 

@@ -72,10 +72,11 @@ class FeeWorkflow {
     ): FeeWorkflowState {
         val recordedAt = restateNow()
         return try {
-            virtualObject<FeeLedgerObject>(transactionId).record(
+            // The ledger may return an earlier identical record; publish its timestamp, not this attempt's.
+            val stored = virtualObject<FeeLedgerObject>(transactionId).record(
                 FeeRecord(request.transaction, request.fingerprint, fee, charge, status, recordedAt),
             )
-            finish(snapshot, status, charge, null, recordedAt)
+            finish(snapshot, status, charge, null, stored.recordedAt)
         } catch (e: TerminalException) {
             finish(snapshot, WorkflowStatus.FAILED, charge, "TRANSACTION_CONFLICT")
         }
