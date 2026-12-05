@@ -17,6 +17,7 @@ import com.example.fees.workflow.FeeWorkflowRequest
 import com.example.fees.workflow.FeeWorkflowState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method
 import org.http4k.core.Request
@@ -41,6 +42,12 @@ class RestateFeeSubmission(
 ) : FeeSubmission {
 
     override fun submit(transaction: Transaction, fingerprint: String): SubmitResult {
+        val result = decide(transaction, fingerprint)
+        log.info("fee.submit transaction_id={} result={}", transaction.transactionId, result::class.simpleName)
+        return result
+    }
+
+    private fun decide(transaction: Transaction, fingerprint: String): SubmitResult {
         val id = transaction.transactionId
         checkLedger(id, fingerprint).getOrReturn { return it }
         val charged = chargeRecord(id)
@@ -125,11 +132,14 @@ class RestateFeeSubmission(
     /** Only network faults count as "unavailable". Anything else is a bug and should surface as a 500. */
     private fun post(path: String, body: String? = null): Response {
         val request = Request(Method.POST, path)
-        return try {
+        val response = try {
             ingress(if (body == null) request else request.header("Content-Type", "application/json").body(body))
         } catch (e: IOException) {
+            log.warn("ingress.unreachable path={}", path)
             throw WorkflowUnavailableException("Restate ingress is unreachable", e)
         }
+        if (!response.status.successful) log.warn("ingress.error path={} status={}", path, response.status.code)
+        return response
     }
 
     private fun viewOf(state: FeeWorkflowState) = viewOf(state.transaction, state.fingerprint, state.status, state.fee, state.charge, state.failureCode, state.updatedAt, state.recordedAt)
@@ -146,6 +156,7 @@ class RestateFeeSubmission(
     ) = FeeView(transaction, fingerprint, status, fee, charge, failureCode, updatedAt, recordedAt)
 
     private companion object {
+        val log = LoggerFactory.getLogger(RestateFeeSubmission::class.java)
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }

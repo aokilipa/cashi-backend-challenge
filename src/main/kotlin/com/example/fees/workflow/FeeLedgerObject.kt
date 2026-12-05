@@ -9,6 +9,7 @@ import dev.restate.sdk.kotlin.objectKey
 import dev.restate.sdk.kotlin.runBlock
 import dev.restate.sdk.kotlin.state
 import dev.restate.sdk.kotlin.stateKey
+import org.slf4j.LoggerFactory
 
 /**
  * Test seam for the recording step. Production uses [None]; tests inject failures before the ledger write.
@@ -25,6 +26,8 @@ fun interface LedgerFaults {
 @VirtualObject
 class FeeLedgerObject(private val faults: LedgerFaults = LedgerFaults.None) {
 
+    private val log = LoggerFactory.getLogger(FeeLedgerObject::class.java)
+
     private val recordKey: StateKey<FeeRecord> = stateKey("record")
 
     /** Write-once: the same record returns the stored one; a different record is a terminal conflict. */
@@ -34,11 +37,13 @@ class FeeLedgerObject(private val faults: LedgerFaults = LedgerFaults.None) {
         val existing = state.get(recordKey)
         if (existing != null) {
             if (sameIdentity(existing, record)) return existing
+            log.warn("fee.ledger_conflict transaction_id={}", objectKey())
             throw TerminalException(409, "TRANSACTION_CONFLICT")
         }
         // Inside runBlock so a fault is retried by Restate; the write only happens once the step succeeds.
         runBlock("write-ledger") { faults.beforeWrite(objectKey()) }
         state.set(recordKey, record)
+        log.info("fee.ledger_write transaction_id={} status={}", objectKey(), record.status)
         return record
     }
 

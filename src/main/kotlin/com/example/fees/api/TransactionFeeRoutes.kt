@@ -21,6 +21,7 @@ import org.http4k.core.Status
 import org.http4k.routing.bind
 import org.http4k.routing.path
 import org.http4k.routing.routes
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 
 /**
@@ -28,6 +29,8 @@ import java.math.BigDecimal
  * becomes the response, so the route bodies read as a sequence and carry no error branching.
  */
 class TransactionFeeRoutes(private val fees: FeeSubmission) {
+
+    private val log = LoggerFactory.getLogger(TransactionFeeRoutes::class.java)
 
     val handler: HttpHandler = routes(
         "/transaction/fee" bind POST to ::submit,
@@ -138,6 +141,7 @@ class TransactionFeeRoutes(private val fees: FeeSubmission) {
         Response(status).header("Content-Type", "application/json").body(FeeJson.mapper.writeValueAsString(body))
 
     private fun problem(code: ProblemCode, detail: String, instance: String, transactionId: String? = null): Response {
+        log.warn("request.rejected code={} status={} transaction_id={} instance={}", code.name, code.status.code, transactionId, instance)
         val body = ProblemBody(
             type = "https://example.test/problems/${code.name.lowercase().replace('_', '-')}",
             title = code.name.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) },
