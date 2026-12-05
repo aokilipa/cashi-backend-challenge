@@ -12,6 +12,7 @@ import dev.restate.sdk.kotlin.service
 import dev.restate.sdk.kotlin.state
 import dev.restate.sdk.kotlin.stateKey
 import dev.restate.sdk.kotlin.virtualObject
+import org.slf4j.LoggerFactory
 import dev.restate.sdk.kotlin.workflowKey
 
 /**
@@ -20,6 +21,8 @@ import dev.restate.sdk.kotlin.workflowKey
  */
 @Workflow
 class FeeWorkflow {
+
+    private val log = LoggerFactory.getLogger(FeeWorkflow::class.java)
 
     private val snapshotKey: StateKey<FeeWorkflowState> = stateKey("snapshot")
 
@@ -82,6 +85,11 @@ class FeeWorkflow {
     ): FeeWorkflowState {
         val final = snapshot.copy(status = status, charge = charge, failureCode = failureCode, updatedAt = restateNow())
         state().set(snapshotKey, final)
+        // Logged once per terminal state. Note: Restate may re-run this step during replay after a restart.
+        log.info(
+            "fee.finished transaction_id={} status={} policy_id={} failure_code={}",
+            final.transaction.transactionId, final.status, final.fee?.policyId, final.failureCode,
+        )
         return final
     }
 }

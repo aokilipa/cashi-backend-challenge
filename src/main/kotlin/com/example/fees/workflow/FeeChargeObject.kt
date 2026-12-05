@@ -16,6 +16,7 @@ import dev.restate.sdk.common.TerminalException
 import dev.restate.sdk.kotlin.stateKey
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.slf4j.LoggerFactory
 
 /**
  * Keyed by transaction ID. Binds the ID to one request fingerprint and stores the single provider outcome,
@@ -23,6 +24,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 @VirtualObject
 class FeeChargeObject(private val provider: FeeProvider) {
+
+    private val log = LoggerFactory.getLogger(FeeChargeObject::class.java)
 
     private val recordKey: StateKey<ChargeRecord> = stateKey("record")
 
@@ -55,6 +58,10 @@ class FeeChargeObject(private val provider: FeeProvider) {
             is ProviderResult.TransientFailure -> error("transient outcomes are retried, never stored")
         }
         state.set(recordKey, ChargeRecord(request.fingerprint, request.transaction, request.fee, outcome))
+        log.info(
+            "fee.charge transaction_id={} idempotency_key={} provider_result={}",
+            request.transaction.transactionId, key, result::class.simpleName,
+        )
         return outcome
     }
 

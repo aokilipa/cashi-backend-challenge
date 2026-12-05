@@ -8,7 +8,10 @@ import com.example.fees.domain.MobileTopUpFiatPolicy
 import dev.restate.sdk.testing.BindService
 import dev.restate.sdk.testing.RestateTest
 import dev.restate.sdk.testing.RestateURL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
@@ -73,5 +76,27 @@ class FeeWorkflowIntegrationTest {
 
         assertEquals(SubmitResult.Conflict("txn_005"), submission.submit(other, otherFp))
         assertEquals(1, provider.logicalChargeCount("fee:txn_005:mobile-top-up-fiat-v1"))
+    }
+
+    @Test
+    fun `concurrent conflicting submissions yield one settled result and at most one charge`(@RestateURL ingress: String) {
+        val (first, firstFp) = mobileTopUp("txn_006")
+        val (second, secondFp) = mobileTopUp("txn_006", amount = "2000")
+        val submission = submissionAgainst(ingress)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val futures = listOf(first to firstFp, second to secondFp).map { (tx, fp) ->
+                pool.submit<SubmitResult> { submission.submit(tx, fp) }
+            }
+            val outcomes = futures.map { it.get(60, TimeUnit.SECONDS) }
+
+            assertEquals(1, outcomes.count { it is SubmitResult.Settled })
+            assertEquals(1, outcomes.count { it is SubmitResult.Conflict })
+            val settled = outcomes.filterIsInstance<SubmitResult.Settled>().single()
+            assertTrue(settled.view.fingerprint == firstFp || settled.view.fingerprint == secondFp)
+            assertEquals(1, provider.logicalChargeCount("fee:txn_006:mobile-top-up-fiat-v1"))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

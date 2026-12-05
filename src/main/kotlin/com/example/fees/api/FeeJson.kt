@@ -1,6 +1,7 @@
 package com.example.fees.api
 
 import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.PropertyNamingStrategies
 import com.fasterxml.jackson.databind.SerializerProvider
 import com.fasterxml.jackson.databind.module.SimpleModule
@@ -9,7 +10,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import java.math.BigDecimal
 
 object FeeJson {
-    val mapper = jacksonObjectMapper()
+    val mapper: ObjectMapper = jacksonObjectMapper()
         .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
         .registerModule(SimpleModule().addSerializer(BigDecimal::class.java, PlainDecimalSerializer()))
 }

@@ -541,7 +541,7 @@ Configuration (environment variables, read by `infra/AppConfig.kt`; defaults in 
 
 Workflow retention (7 days) is set in `Application.kt`. Charge retry delays (200 ms initial, factor 2, 30 s maximum, no attempt limit) are set in `FeeChargeObject`.
 
-`compose.yaml` should run the application and the pinned Restate server, expose the ports above, health-check both containers, and register the service deployment. The README must explain the host/Docker address difference (`host.docker.internal` where applicable). Current status: health checks are not yet defined (§19).
+`compose.yaml` should run the application and the pinned Restate server, expose the ports above, health-check both containers, and register the service deployment. The README must explain the host/Docker address difference (`host.docker.internal` where applicable). Current status: health checks are defined, and registration waits for both containers to be healthy (§19).
 
 ## 12. Testing strategy
 
@@ -759,14 +759,14 @@ Checked against the code on `feature/fee-workflow`. A requirement that is not li
 | Request fingerprint; same ID with different data returns `409` | Implemented; adapter and Restate tested |
 | Charge idempotency key `fee:{transactionId}:{policyId}` | Implemented; fake provider enforces it |
 | Transient provider failures retried with the same key | Implemented; `FeeWorkflowRetryIntegrationTest` (two failures, then success) |
-| Permanent decline is terminal and never retried | Implemented; not yet covered by a Restate test |
+| Permanent decline is terminal and never retried | Implemented; `FeeWorkflowDeclineIntegrationTest` |
 | Charge object shared `get` and GET fallback after workflow retention | Implemented (`FeeChargeObject.get`; adapter `status()` and duplicate checks) |
 | Charge object checked before workflow snapshot; charge conflict reported as `409` | Implemented; adapter tests |
 | Ledger write-once with identity check | Implemented; ledger conflict path not yet covered by a Restate test |
-| Recording retried after charge succeeded (`LedgerFaults` hook) | Not implemented |
-| Long outage (more than five failures) scenario | Not implemented as a test; retry policy has no attempt limit |
-| Concurrent conflicting submissions scenario | Not implemented as a test |
-| Process restart / replay scenario | Not implemented |
-| Structured logs and metrics (§13) | Not implemented |
-| Compose health checks for both containers (§11) | Not implemented; `compose.yaml` has no health checks |
-| `docker compose up --build` and clean-clone verification (§15) | Not yet run |
+| Recording retried after charge succeeded (`LedgerFaults` hook) | Implemented; `FeeWorkflowRecordingRetryIntegrationTest` |
+| Long outage (more than five failures) scenario | Implemented; `FeeWorkflowLongOutageIntegrationTest` (six failures, then success) |
+| Concurrent conflicting submissions scenario | Implemented; `FeeWorkflowIntegrationTest` |
+| Process restart / replay scenario | Partly automated: a lost response after provider commit is tested (`FeeWorkflowLostResponseIntegrationTest`). A full app restart was checked manually with `docker compose restart app`; not automated |
+| Structured logs (§13) | Partly: `fee.charge` and `fee.finished` lines carry transaction ID, status, policy, failure code and provider result. Replay-aware filtering and metrics are not implemented |
+| Compose health checks for both containers (§11) | Implemented; registration waits for both to be healthy |
+| `docker compose up --build` and restart verification (§15) | Checked manually: sample POST, duplicate with one charge, `docker compose restart app`, then GET. Full suite passes on a clean copy of the tree (56 tests) |

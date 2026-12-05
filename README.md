@@ -103,7 +103,7 @@ curl -s http://localhost:8081/transaction/txn_001/fee
 ```
 
 - **Unit tests** (no Docker): money conversion and rounding, fee policy, normalization and fingerprints, the fake provider's idempotency, the HTTP routes (called directly as `HttpHandler`, with the exact JSON checked as raw text), and the Restate ingress adapter against a fake ingress.
-- **Restate integration tests** (`FeeWorkflowIntegrationTest`, `FeeWorkflowRetryIntegrationTest`): these start a real Restate 1.8.1 server through `sdk-testing` and drive the production ingress adapter. They need a running Docker daemon.
+- **Restate integration tests** (`FeeWorkflow*IntegrationTest` and `FeeWorkflowRecordingRetryIntegrationTest`): these start a real Restate 1.8.1 server through `sdk-testing` and drive the production ingress adapter. They need a running Docker daemon.
 
 On Colima, point the Docker client and Testcontainers at its socket before running them:
 
@@ -128,12 +128,12 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 ## Known gaps and limits
 
-- **Verified:** all 51 tests pass, including the Restate integration tests against a real Restate 1.8.1 server. They cover a valid charge, a duplicate request, a zero fee, a conflicting reuse of an ID, and retry after two transient provider failures.
-- **Not yet tested through Restate:** provider decline, recording retry after a charge succeeds, a long outage, concurrent conflicting submissions, and a process restart. The spec lists them in §12 and §19.
-- **Not yet verified:** `docker compose up --build` from a clean clone. The Compose file has no health checks yet.
-- **No structured logs or metrics yet.** The spec asks for them (§13).
+- **Verified:** 56 tests pass on a clean copy of the tree. Restate integration tests run against a real Restate 1.8.1 server. They cover a valid charge, duplicates, zero fee, conflicting reuse of an ID, concurrent conflicting submissions, provider decline, a long outage, a lost response after provider commit, recording retry after a successful charge, and transient retry.
+- **Verified manually:** `docker compose up --build`, the sample request, a duplicate with one charge, `docker compose restart app`, and GET of the stored result.
+- **Not yet covered:** a ledger write conflict through Restate, and an automated full app restart (the restart check above is manual).
+- **Logs:** structured lines for the charge and the final status. Restate can re-run the final log line during replay after a restart, so replay-aware filtering is not implemented. Metrics are not implemented; the spec defers them until the core is complete.
 - **Production path:** replace the fake provider with a real provider using the same idempotency key. Replace the Restate-backed ledger with a transactional database behind `FeeLedgerObject` if reporting or regulatory retention is needed.
 
 ## AI usage
 
-Claude (Claude Code) wrote the implementation under test-first development, starting with the policy and money tests and then the routes, the provider and the adapter. The unit tests pass. The Restate integration tests pass against a real Restate 1.8.1 server. The compose run and the restart check have not been run yet. The 7-day workflow retention is set in code and is not yet exercised by a test.
+Claude (Claude Code) wrote the implementation under test-first development, starting with the policy and money tests and then the routes, the provider and the adapter. The unit tests pass. The Restate integration tests pass against a real Restate 1.8.1 server. The compose stack was run by hand, including a restart of the app container. The 7-day workflow retention is set in code and is not yet exercised by a test.
